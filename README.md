@@ -27,6 +27,7 @@ method works, change it, and watch what happens.
 | 3.2 | `browser/03_2_procrustes.html` | Similarity transforms, the SVD, Procrustes alignment |
 | 4.1 | `browser/04_1_icp.html` | Closest points, ICP step by step, local minima, k-d trees, ICP in 3D |
 | 4.2 | `browser/04_2_body_model.html` | Exponential map, skinning artefacts, pose and shape blend shapes, a toy SMPL |
+| 8.1 | `browser/08_1_cloth.html` | Cloth from an energy: inertia, stretching, bending, gravity and collision, minimised with implicit Euler steps |
 
 `01_smpl_viewer` and `02_smpl_ik` need the SMPL model (see below). `02_camera` and
 `02_telephoto` use it when it is there and show simpler figures otherwise. The other
@@ -305,6 +306,7 @@ double-click it, and it opens in your browser. The JavaScript is inside the file
 `<script type="module">` block. The pages load [three.js](https://threejs.org) from the
 internet, so you need a connection. Every page has several sections, listed at the top,
 one per idea from the slides. The body model page uses a procedural toy body, not SMPL data.
+The cloth page has everything inside the file and also works offline.
 
 ## The code
 
