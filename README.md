@@ -27,7 +27,7 @@ method works, change it, and watch what happens.
 | 3.2 | `browser/03_2_procrustes.html` | Similarity transforms, the SVD, Procrustes alignment |
 | 4.1 | `browser/04_1_icp.html` | Closest points, ICP step by step, local minima, k-d trees, ICP in 3D |
 | 4.2 | `browser/04_2_body_model.html` | Exponential map, skinning artefacts, pose and shape blend shapes, a toy SMPL |
-| 8.1 | `browser/08_1_cloth.html` | Cloth from an energy: inertia, stretching, bending, gravity and collision, minimised with implicit Euler steps |
+| 8.1 | `browser/08_1_cloth.html` | Cloth from an energy: inertia, stretching, bending, gravity and collision, minimised with implicit Euler steps; drag and friction to take energy out |
 
 `01_smpl_viewer` and `02_smpl_ik` need the SMPL model (see below). `02_camera` and
 `02_telephoto` use it when it is there and show simpler figures otherwise. The other

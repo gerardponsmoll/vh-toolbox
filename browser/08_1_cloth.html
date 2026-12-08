@@ -87,7 +87,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .verdict{font-size:.92rem;padding:8px 12px;border-radius:8px;background:var(--bg);border:1px solid var(--line)}
 sub{font-size:.72em;line-height:0}
 .note{margin:0;font-size:.86rem;color:var(--muted)}
-.bars{width:100%;height:130px;display:block;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+.bars{width:100%;height:176px;display:block;background:var(--bg);border:1px solid var(--line);border-radius:8px}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8rem;color:var(--muted)}
 .legend span{display:inline-flex;align-items:center;gap:6px}
 .legend i{display:inline-block;width:16px;height:3px;border-radius:2px}
@@ -1991,9 +1991,11 @@ const colors = () => ({ acc: tok('--accent'), ink: tok('--ink'), muted: tok('--m
 /* cloth from an energy: every time step minimises inertia + stretching + bending + gravity + collision */
 /*CLOTH-SIM-BEGIN*/
 /* A square cloth where every time step minimises the physical energy (one implicit Euler step, as in the SNUG loss):
-   E(x) = inertia + stretching + bending + gravity + collision.  z is up. The minimiser is a block Gauss-Seidel:
+   E(x) = inertia + stretching + bending + gravity + collision (+ drag + friction, which remove energy).  z is up. The minimiser is a block Gauss-Seidel:
    each vertex in turn takes one Newton step on E with its neighbours fixed (3x3 system), for a fixed number of sweeps. */
 function clothSim({ n = 25, size = 1, height = 1, mass = 0.3, kS = 150, kB = 0.15, kC = 3e4, eps = 0.01, g = 9.81, h = 1 / 60 } = {}) {
+  const P = { drag: 1.5, mu: 0.5 };                                                      /* drag rate (1/s), friction coefficient */
+  const dc = [0, 0, 0], cOld = [NaN, 0, 0], epsF = 0.01 * h;                             /* sphere motion in this step; stick/slip threshold (0.01 m/s) */
   const N = n * n, m = mass / N, L = size / (n - 1), id = (i, j) => i * n + j;
   const x = new Float64Array(3 * N), xp = new Float64Array(3 * N), xh = new Float64Array(3 * N), x0 = new Float64Array(3 * N), pinned = new Uint8Array(N);
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const k = 3 * id(i, j); x0[k] = i * L; x0[k + 1] = j * L; x0[k + 2] = height; }
@@ -2020,7 +2022,7 @@ function clothSim({ n = 25, size = 1, height = 1, mass = 0.3, kS = 150, kB = 0.1
     const d = 1 / (e - s); out[0] = x[3 * i] - sx * d; out[1] = x[3 * i + 1] - sy * d; out[2] = x[3 * i + 2] - sz * d;
   }
   function reset(pins = 2) {
-    x.set(x0); xp.set(x0); xh.set(x0); pinned.fill(0);
+    x.set(x0); xp.set(x0); xh.set(x0); pinned.fill(0); cOld[0] = NaN;
     if (pins >= 2) { pinned[id(0, 0)] = 1; pinned[id(n - 1, 0)] = 1; }
     if (pins >= 4) { pinned[id(0, n - 1)] = 1; pinned[id(n - 1, n - 1)] = 1; }
   }
@@ -2047,6 +2049,18 @@ function clothSim({ n = 25, size = 1, height = 1, mass = 0.3, kS = 150, kB = 0.1
         gx += t * nx; gy += t * ny; gz += t * nz; a += u + (w - u) * nx * nx; d += u + (w - u) * ny * ny; f += u + (w - u) * nz * nz; b += (w - u) * nx * ny; cc += (w - u) * nx * nz; e += (w - u) * ny * nz; }
       const pf = eps - pz; if (pf > 0) { gz -= 3 * kC * pf * pf; f += 6 * kC * pf; }      /* the floor z = 0 */
     }
+    /* drag: (rate * m / 2h) |x - x_t|^2 = air resistance proportional to the velocity */
+    if (T.drag && P.drag > 0) { const w = P.drag * m / h; gx += w * (px - xp[k]); gy += w * (py - xp[k + 1]); gz += w * (pz - xp[k + 2]); a += w; d += w; f += w; }
+    /* friction (lagged, smoothed Coulomb as in IPC): resists the sliding part of the motion at a contact,
+       with a force of at most mu times the contact force; below 0.01 m/s the vertex sticks */
+    if (T.friction && T.collision && P.mu > 0) {
+      const dx = px - c[0], dy = py - c[1], dz = pz - c[2], r = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-12, p = R + eps - r;
+      if (p > 0) { const nx = dx / r, ny = dy / r, nz = dz / r, ux = px - xp[k] - dc[0], uy = py - xp[k + 1] - dc[1], uz = pz - xp[k + 2] - dc[2], un = ux * nx + uy * ny + uz * nz;
+        const tx = ux - un * nx, ty = uy - un * ny, tz = uz - un * nz, w = P.mu * 3 * kC * p * p / Math.max(Math.hypot(tx, ty, tz), epsF);
+        gx += w * tx; gy += w * ty; gz += w * tz; a += w * (1 - nx * nx); d += w * (1 - ny * ny); f += w * (1 - nz * nz); b -= w * nx * ny; cc -= w * nx * nz; e -= w * ny * nz; }
+      const pf = eps - pz;
+      if (pf > 0) { const tx = px - xp[k], ty = py - xp[k + 1], w = P.mu * 3 * kC * pf * pf / Math.max(Math.hypot(tx, ty), epsF); gx += w * tx; gy += w * ty; a += w; d += w; }
+    }
     let sx, sy, sz; const tr = a + d + f;
     if (tr < 1e-9) { sx = -gx; sy = -gy; sz = -gz; }                                      /* no curvature: follow the force */
     else {
@@ -2058,6 +2072,7 @@ function clothSim({ n = 25, size = 1, height = 1, mass = 0.3, kS = 150, kB = 0.1
     x[k] = px + sx; x[k + 1] = py + sy; x[k + 2] = pz + sz;
   }
   function step(T, c, R, sweeps = 20, rho = 0.9) {
+    for (let d = 0; d < 3; d++) { dc[d] = Number.isNaN(cOld[0]) ? 0 : c[d] - cOld[d]; } cOld[0] = c[0]; cOld[1] = c[1]; cOld[2] = c[2];
     for (let k = 0; k < 3 * N; k++) { xh[k] = 2 * x[k] - xp[k]; xp[k] = x[k]; if (T.inertia) x[k] = xh[k]; }
     for (let i = 0; i < N; i++) if (pinned[i]) for (let d = 0; d < 3; d++) { x[3 * i + d] = xp[3 * i + d]; }
     let om = 1;
@@ -2070,30 +2085,34 @@ function clothSim({ n = 25, size = 1, height = 1, mass = 0.3, kS = 150, kB = 0.1
     }
   }
   function energies(c, R) { /* value of every term at the current state (joule) */
-    const E = { inertia: 0, stretch: 0, bend: 0, gravity: 0, collision: 0 };
+    const E = { inertia: 0, stretch: 0, bend: 0, gravity: 0, collision: 0, drag: 0, friction: 0 };
     for (let i = 0; i < N; i++) {
       const k = 3 * i; E.inertia += m / (2 * h * h) * ((x[k] - xh[k]) ** 2 + (x[k + 1] - xh[k + 1]) ** 2 + (x[k + 2] - xh[k + 2]) ** 2); E.gravity += m * g * x[k + 2];
       for (let s = aS[i]; s < aS[i + 1]; s++) { const j = 3 * aI[s]; if (aI[s] > i) { const l = Math.hypot(x[k] - x[j], x[k + 1] - x[j + 1], x[k + 2] - x[j + 2]); E.stretch += kS * (l - aL[s]) ** 2 / aL[s]; } }
       lap(i, q); E.bend += kb * (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
       const p = R + eps - Math.hypot(x[k] - c[0], x[k + 1] - c[1], x[k + 2] - c[2]); if (p > 0) E.collision += kC * p ** 3; const pf = eps - x[k + 2]; if (pf > 0) E.collision += kC * pf ** 3;
+      const vx = x[k] - xp[k], vy = x[k + 1] - xp[k + 1], vz = x[k + 2] - xp[k + 2]; E.drag += P.drag * m / (2 * h) * (vx * vx + vy * vy + vz * vz);
+      if (p > 0) { const r = R + eps - p, nx = (x[k] - c[0]) / r, ny = (x[k + 1] - c[1]) / r, nz = (x[k + 2] - c[2]) / r, ux = vx - dc[0], uy = vy - dc[1], uz = vz - dc[2], un = ux * nx + uy * ny + uz * nz;
+        const t = Math.hypot(ux - un * nx, uy - un * ny, uz - un * nz); E.friction += P.mu * 3 * kC * p * p * t; }
+      if (pf > 0) E.friction += P.mu * 3 * kC * pf * pf * Math.hypot(vx, vy);
     }
     return E;
   }
   function strain() { let mx = 0; for (let i = 0; i < N; i++) for (let s = aS[i]; s < aS[i + 1]; s++) { const j = 3 * aI[s], k = 3 * i; mx = Math.max(mx, Math.hypot(x[k] - x[j], x[k + 1] - x[j + 1], x[k + 2] - x[j + 2]) / aL[s] - 1); } return mx; }
   reset(2);
-  return { n, N, L, x, pinned, reset, step, energies, strain, id, h };
+  return { n, N, L, x, pinned, reset, step, energies, strain, id, h, P };
 }
 /*CLOTH-SIM-END*/
 DEMOS.push({
   id: 'energy', title: 'Cloth from an energy', note: 'switch terms off, drag the sphere',
-  lead: 'In the lecture a network learns to animate a garment with the physical energy as its loss: inertia + stretching + bending + gravity + collision. Here we show how these losses act on a cloth. They are applied directly to the cloth vertices and minimised with implicit Euler steps.',
-  tryText: ['Switch one term off at a time and ', 'drag the sphere', ' into the cloth. Which term makes the cloth swing, which one keeps its size, and which one keeps it out of the sphere?'],
+  lead: 'In the lecture a network learns to animate a garment with the physical energy as its loss: inertia + stretching + bending + gravity + collision. Here we show how these losses act on a cloth. They are applied directly to the cloth vertices and minimised with implicit Euler steps. Drag and friction are added here: they are not in the lecture loss, and they are the only terms that take energy out.',
+  tryText: ['Switch one term off at a time and ', 'drag the sphere', ' into the cloth. Which term makes the cloth swing, which one keeps its size, and which one keeps it out of the sphere? Then switch drag and friction off: how long does the cloth keep swinging?'],
   mount(stage, panel) {
     const C = colors(), R = 0.2, HOME = [0.5, 0.42, 0.42];
     const V = viewer(stage, { cam: [2.2, -2.1, 1.45], target: [0.5, 0.45, 0.5], fov: 32 });
     const sim = clothSim({ n: 25 }), n = sim.n, N = sim.N;
     const q = new URLSearchParams(location.search), off0 = (q.get('off') || '').split(',');
-    const TERMS = [['inertia', 'Inertia', 'keep moving as before'], ['stretch', 'Stretching', 'edges keep their length'], ['bend', 'Bending', 'the sheet resists folding'], ['gravity', 'Gravity', 'pulls every vertex down'], ['collision', 'Collision', 'stay out of the sphere and the floor']];
+    const TERMS = [['inertia', 'Inertia', 'keep moving as before'], ['stretch', 'Stretching', 'edges keep their length'], ['bend', 'Bending', 'the sheet resists folding'], ['gravity', 'Gravity', 'pulls every vertex down'], ['collision', 'Collision', 'stay out of the sphere and the floor'], ['drag', 'Drag', 'the air slows every vertex down'], ['friction', 'Friction', 'contacts resist sliding']];
     const T = Object.fromEntries(TERMS.map(([k]) => [k, !off0.includes(k)]));
     const S = { sweeps: 40, pins: 2, paused: false }, c = HOME.slice(), goal = HOME.slice();
     /* scene: floor grid, sphere, cloth (both sides) with a faint wireframe, pins */
@@ -2123,19 +2142,21 @@ DEMOS.push({
     const bars = h('canvas', { class: 'bars', 'aria-label': 'Value of every energy term' }); panel.append(bars);
     const rd = readout(panel);
     groupTitle(panel, 'Solver and scene');
+    slider(panel, { id: 'en-drag', label: 'Drag rate (1/s)', min: 0, max: 5, step: 0.1, value: sim.P.drag, f: v => v.toFixed(1), onInput: v => { sim.P.drag = v; } });
+    slider(panel, { id: 'en-mu', label: 'Friction coefficient μ', min: 0, max: 1.5, step: 0.05, value: sim.P.mu, f: v => v.toFixed(2), onInput: v => { sim.P.mu = v; } });
     slider(panel, { id: 'en-sw', label: 'Sweeps per time step', min: 2, max: 80, step: 1, value: S.sweeps, f: v => v, onInput: v => { S.sweeps = v; } });
     seg(panel, { id: 'en-pin', label: 'Pinned corners', options: [[2, 'two'], [4, 'four'], [0, 'none']], value: 2, onChange: v => { S.pins = v; restart(); } });
     const row = h('div', { class: 'row' }); panel.append(row);
     button(row, 'Drop again', restart, true); button(row, 'Sphere back', () => { goal[0] = HOME[0]; goal[1] = HOME[1]; goal[2] = HOME[2]; });
     const pb = button(row, 'Pause', () => { S.paused = !S.paused; pb.textContent = S.paused ? 'Play' : 'Pause'; });
-    note(panel, 'Every time step solves x = argmin E(x): each vertex in turn takes a Newton step on the active terms, for a fixed number of sweeps. With few sweeps the minimum is only approximate, and the cloth looks softer than it is. A term that is switched off is still measured (hollow bar), it is just not in the energy any more.');
+    note(panel, 'Every time step solves x = argmin E(x): each vertex in turn takes a Newton step on the active terms, for a fixed number of sweeps. With few sweeps the minimum is only approximate, and the cloth looks softer than it is. A term that is switched off is still measured (hollow bar), it is just not in the energy any more. Drag and friction are dissipation potentials: they depend on the motion in this step (x − x_t), not on the shape, so they turn kinetic energy into heat. Friction only acts where collision is on.');
     function restart() { sim.reset(S.pins); drawPins(); draw(); report(); }
     /* bars on a log scale from 0.1 mJ to 10 J, filled when the term is in the energy */
     let E = sim.energies(c, R);
     function report() {
-      const dpr = Math.min(devicePixelRatio, 2), W = bars.clientWidth || 260, H = bars.clientHeight || 130; if (bars.width !== Math.round(W * dpr)) { bars.width = Math.round(W * dpr); bars.height = Math.round(H * dpr); }
+      const dpr = Math.min(devicePixelRatio, 2), W = bars.clientWidth || 260, H = bars.clientHeight || 176; if (bars.width !== Math.round(W * dpr)) { bars.width = Math.round(W * dpr); bars.height = Math.round(H * dpr); }
       const g = bars.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H); g.font = '12px ' + tok('--font-body'); g.textBaseline = 'middle';
-      TERMS.forEach(([k, name], r) => { const y = 14 + r * (H - 16) / 5, t = clamp(Math.log10(Math.max(E[k], 1e-4) / 1e-4) / 5, 0.01, 1), x0 = 78, w = (W - x0 - 12) * t;
+      TERMS.forEach(([k, name], r) => { const y = 14 + r * (H - 16) / TERMS.length, t = clamp(Math.log10(Math.max(E[k], 1e-4) / 1e-4) / 5, 0.01, 1), x0 = 78, w = (W - x0 - 12) * t;
         g.fillStyle = T[k] ? tok('--ink') : tok('--muted'); g.fillText(name, 10, y);
         if (T[k]) { g.fillStyle = tok('--accent'); g.fillRect(x0, y - 6, w, 12); } else { g.strokeStyle = tok('--muted'); g.lineWidth = 1; g.strokeRect(x0 + 0.5, y - 5.5, Math.max(1, w - 1), 11); } });
       const mJ = v => v >= 1 ? fmt(v, 2) + ' J' : fmt(v * 1000, 1) + ' mJ';
